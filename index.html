@@ -1,0 +1,971 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>A-Desk Metered Sub-Device Test</title>
+    <style>
+        :root {
+            color-scheme: dark;
+            font-family: Segoe UI, Arial, sans-serif;
+            background: #0b1220;
+            color: #e5e7eb;
+        }
+
+        * { box-sizing: border-box; }
+
+        body { margin: 0; padding: 24px; }
+
+        main { max-width: 900px; margin: 0 auto; }
+
+        h1 { margin: 0 0 6px; font-size: 23px; }
+
+        p, .hint { color: #9ca3af; }
+
+        .card {
+            margin: 18px 0;
+            padding: 18px;
+            border: 1px solid #293548;
+            border-radius: 10px;
+            background: #111b2b;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 14px;
+        }
+
+        .full { grid-column: 1 / -1; }
+
+        label {
+            display: block;
+            margin-bottom: 6px;
+            color: #cbd5e1;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        input, select, textarea {
+            width: 100%;
+            padding: 9px 10px;
+            border: 1px solid #374151;
+            border-radius: 6px;
+            background: #0b1220;
+            color: #f9fafb;
+            font: inherit;
+            font-size: 13px;
+        }
+
+        textarea {
+            min-height: 68px;
+            resize: vertical;
+            font-family: Consolas, monospace;
+        }
+
+        button {
+            padding: 9px 13px;
+            border: 0;
+            border-radius: 6px;
+            background: #2563eb;
+            color: white;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        button:hover:not(:disabled) { background: #1d4ed8; }
+        button:disabled { opacity: .45; cursor: not-allowed; }
+        button.secondary { background: #374151; }
+        button.danger { background: #b91c1c; }
+
+        .row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+            margin-top: 14px;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 5px 10px;
+            border: 1px solid #374151;
+            border-radius: 999px;
+            color: #cbd5e1;
+            font-size: 12px;
+        }
+
+        .badge.ok { border-color: #047857; color: #6ee7b7; }
+        .badge.warn { border-color: #b45309; color: #fcd34d; }
+        .badge.error { border-color: #b91c1c; color: #fca5a5; }
+
+        #logs, #apiResult {
+            overflow: auto;
+            padding: 12px;
+            border: 1px solid #293548;
+            border-radius: 6px;
+            background: #050914;
+            color: #cbd5e1;
+            font: 12px/1.55 Consolas, monospace;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        #logs { height: 250px; }
+        #apiResult { min-height: 45px; max-height: 220px; }
+        [hidden] { display: none !important; }
+
+        @media (max-width: 640px) {
+            body { padding: 14px; }
+            .grid { grid-template-columns: 1fr; }
+            .full { grid-column: auto; }
+        }
+    </style>
+</head>
+<body>
+<main>
+    <header>
+        <h1>Metered Sub-Device Connection Test</h1>
+        <p>Run this page on the sub-device. The main device must be online and approve the connection unless auto-approval is enabled.</p>
+        <div class="row">
+            <span id="connectionBadge" class="badge">WebRTC: Idle</span>
+            <span id="authBadge" class="badge">Session: Not connected</span>
+        </div>
+    </header>
+
+    <section class="card">
+        <h2>Connect to Main Device</h2>
+        <p class="hint">Use the Metered publishable key configured for this app. ICE credentials are read from Metered at runtime and are never printed in the log.</p>
+        <div class="grid">
+            <div class="full">
+                <label for="meteredKey">Metered publishable key</label>
+                <input id="meteredKey" autocomplete="off" spellcheck="false" placeholder="Enter the Metered publishable key">
+            </div>
+            <div>
+                <label for="mainDeviceId">Main Device ID</label>
+                <input id="mainDeviceId" autocomplete="off" spellcheck="false" placeholder="UUID shown by the Main Device">
+            </div>
+            <div>
+                <label for="deviceName">Sub-device name</label>
+                <input id="deviceName" value="Metered Test Sub-Device" maxlength="100">
+            </div>
+            <div class="full">
+                <label for="deviceUUID">Sub-device UUID</label>
+                <input id="deviceUUID" autocomplete="off" spellcheck="false">
+            </div>
+        </div>
+        <div class="row">
+            <button id="connectBtn">Connect</button>
+            <button id="disconnectBtn" class="danger" disabled>Disconnect</button>
+        </div>
+        <p class="hint">A successful DataChannel can send PING/PONG without 2FA. The API test remains locked until 2FA is verified when the Main Device requires it.</p>
+    </section>
+
+    <section id="otpCard" class="card" hidden>
+        <h2>Two-Factor Verification</h2>
+        <p class="hint">Enter the current code displayed on the Main Device.</p>
+        <div class="row">
+            <div style="flex:1; min-width:180px">
+                <label for="otpCode">2FA code</label>
+                <input id="otpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code">
+            </div>
+            <button id="verifyOtpBtn" disabled>Verify code</button>
+        </div>
+    </section>
+
+    <section class="card">
+        <h2>Connection Test</h2>
+        <p class="hint">Sends a PING packet over the WebRTC DataChannel and waits for PONG.</p>
+        <button id="pingBtn" disabled>Send PING</button>
+    </section>
+
+    <section class="card">
+        <h2>API Test over DataChannel</h2>
+        <p class="hint">Default is the read-only GET /system/version endpoint. Other API routes may require Authorization headers or may change data.</p>
+        <div class="grid">
+            <div>
+                <label for="apiMethod">HTTP method</label>
+                <select id="apiMethod">
+                    <option>GET</option>
+                    <option>POST</option>
+                    <option>PUT</option>
+                    <option>PATCH</option>
+                    <option>DELETE</option>
+                </select>
+            </div>
+            <div>
+                <label for="apiPath">Path</label>
+                <input id="apiPath" value="/system/version">
+            </div>
+            <div class="full">
+                <label for="apiHeaders">Headers (JSON object; values must be strings)</label>
+                <textarea id="apiHeaders">{}</textarea>
+            </div>
+            <div class="full">
+                <label for="apiBody">Body (JSON, optional)</label>
+                <textarea id="apiBody" placeholder='{"example": true}'></textarea>
+            </div>
+        </div>
+        <div class="row">
+            <button id="apiBtn" disabled>Send API request</button>
+            <span id="apiStatus" class="hint"></span>
+        </div>
+        <h3>API response</h3>
+        <pre id="apiResult">(No API request sent)</pre>
+    </section>
+
+    <section class="card">
+        <div class="row" style="justify-content:space-between; margin-top:0">
+            <h2>Connection Logs</h2>
+            <button id="clearLogsBtn" class="secondary">Clear logs</button>
+        </div>
+        <div id="logs" aria-live="polite"></div>
+    </section>
+</main>
+
+<script>
+"use strict";
+
+const METERED_WEBSOCKET_URL = "wss://rms.metered.ca/v1";
+const METERED_CHANNEL_PREFIX = "adesk/";
+const ICE_GATHER_TIMEOUT_MS = 30000;
+const RELAY_CANDIDATE_GRACE_MS = 1500;
+const OTHER_CANDIDATE_GRACE_MS = 4000;
+
+const $ = (id) => document.getElementById(id);
+let signalingSocket = null;
+let peerConnection = null;
+let dataChannel = null;
+let sessionToken = null;
+let mainPeerId = null;
+let meteredIceServers = [];
+let twoFARequired = false;
+let sessionAuthorized = false;
+let isConnecting = false;
+let signalingSetup = null;
+let pendingAnswer = null;
+const pendingSignalingRequests = new Map();
+const pendingDataChannelRequests = new Map();
+
+function createUUID() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function log(message, level = "INFO") {
+    const entry = document.createElement("div");
+    entry.textContent = `[${new Date().toLocaleTimeString()}] [${level}] ${message}`;
+    $("logs").appendChild(entry);
+    $("logs").scrollTop = $("logs").scrollHeight;
+}
+
+function setBadge(id, text, kind = "") {
+    const badge = $(id);
+    badge.textContent = text;
+    badge.className = `badge ${kind}`.trim();
+}
+
+function formatError(error) {
+    return error instanceof Error ? error.message : String(error);
+}
+
+function sanitizeIceServerUrl(value) {
+    if (typeof value !== "string") return "unavailable";
+    const match = value.match(/^([a-z][a-z\d+.-]*:)(?:\/\/)?(?:[^@/?#]*@)?([^/?#]+)/i);
+    if (!match) return "unavailable";
+    const transport = value.match(/[?&]transport=([a-z0-9_-]+)/i);
+    return `${match[1]}${match[2]}${transport ? `?transport=${transport[1]}` : ""}`;
+}
+
+function updateUI() {
+    const channelOpen = dataChannel?.readyState === "open";
+    $("connectBtn").disabled = isConnecting || channelOpen;
+    $("disconnectBtn").disabled = !peerConnection && !signalingSocket;
+    $("pingBtn").disabled = !channelOpen;
+    $("otpCard").hidden = !twoFARequired;
+    $("verifyOtpBtn").disabled = !channelOpen || sessionAuthorized;
+    $("apiBtn").disabled = !channelOpen || !sessionAuthorized;
+
+    if (!sessionToken) {
+        setBadge("authBadge", "Session: Not connected");
+    } else if (sessionAuthorized) {
+        setBadge("authBadge", "Session: Authorized", "ok");
+    } else {
+        setBadge("authBadge", "Session: 2FA required", "warn");
+    }
+}
+
+function resolvePending(map, requestId, error, value) {
+    const pending = map.get(requestId);
+    if (!pending) return false;
+    clearTimeout(pending.timer);
+    map.delete(requestId);
+    if (error) pending.reject(error);
+    else pending.resolve(value);
+    return true;
+}
+
+function sendMeteredRequest(message, timeoutMs = 15000) {
+    if (!signalingSocket || signalingSocket.readyState !== WebSocket.OPEN) {
+        return Promise.reject(new Error("Metered signaling WebSocket is not open."));
+    }
+
+    return new Promise((resolve, reject) => {
+        const requestId = message.requestId;
+        const timer = setTimeout(() => {
+            pendingSignalingRequests.delete(requestId);
+            reject(new Error(`Metered ${message.type} request timed out.`));
+        }, timeoutMs);
+        pendingSignalingRequests.set(requestId, { resolve, reject, timer });
+        try {
+            signalingSocket.send(JSON.stringify(message));
+            log(`Metered request sent: ${message.type}${message.channel ? ` (${message.channel})` : ""}.`);
+        } catch (error) {
+            clearTimeout(timer);
+            pendingSignalingRequests.delete(requestId);
+            reject(error);
+        }
+    });
+}
+
+function rejectPendingSignaling(error) {
+    for (const [requestId] of pendingSignalingRequests) {
+        resolvePending(pendingSignalingRequests, requestId, error);
+    }
+}
+
+function tryIdentifyMain() {
+    const setup = signalingSetup;
+    if (!setup || !setup.subscribed || !setup.presenceSeen || setup.identifySent) return;
+    setup.identifySent = true;
+    log("Main Device presence detected; asking it to identify itself.");
+    sendMeteredRequest({
+        type: "publish",
+        channel: setup.channel,
+        data: {
+            kind: "identify-main",
+            request_id: setup.identifyRequestId,
+            main_device_id: setup.mainDeviceId
+        },
+        requestId: setup.identifyRequestId
+    }).catch((error) => finishSignalingSetup(error));
+}
+
+function finishSignalingSetup(error, result) {
+    const setup = signalingSetup;
+    if (!setup || setup.settled) return;
+    setup.settled = true;
+    clearTimeout(setup.timer);
+    signalingSetup = null;
+    if (error) {
+        setup.reject(error);
+        return;
+    }
+    setup.resolve(result);
+}
+
+async function handleSignalingMessage(event) {
+    let message;
+    try {
+        message = JSON.parse(event.data);
+    } catch {
+        log("Received an unreadable Metered signaling frame.", "ERROR");
+        return;
+    }
+
+    if (message.type === "ack") {
+        if (resolvePendingSignaling(pendingSignalingRequests, message.requestId, null, message)) {
+            if (signalingSetup && message.requestId === signalingSetup.subscribeRequestId) {
+                signalingSetup.subscribed = true;
+                log("Subscribed to the Main Device channel.");
+                tryIdentifyMain();
+            }
+            return;
+        }
+        if (message.requestId) log(`Metered acknowledged request ${message.requestId}.`);
+        return;
+    }
+
+    if (message.type === "error") {
+        const code = message.code ? ` (${message.code})` : "";
+        const detail = String(message.message || "Unknown Metered signaling error").slice(0, 240);
+        const error = new Error(`Metered signaling error${code}: ${detail}`);
+        log(error.message, "ERROR");
+        if (!resolvePendingSignaling(pendingSignalingRequests, message.requestId, error)) {
+            if (signalingSetup) finishSignalingSetup(error);
+            if (pendingAnswer) {
+                pendingAnswer.reject(error);
+                pendingAnswer = null;
+            }
+        }
+        return;
+    }
+
+    if (message.type === "welcome") {
+        const setup = signalingSetup;
+        if (!setup) {
+            log("Received Metered welcome after connection setup ended.");
+            return;
+        }
+        meteredIceServers = Array.isArray(message.metadata?.iceServers)
+            ? message.metadata.iceServers
+            : [];
+        log(`Metered signaling connected${message.peerId ? ` (peer ${message.peerId})` : ""}.`);
+        log(`Metered supplied ${meteredIceServers.length} ICE server entr${meteredIceServers.length === 1 ? "y" : "ies"}; server credentials are not logged.`);
+        if (!meteredIceServers.length) {
+            log("Metered supplied no ICE servers; Google STUN fallback will be used (this does not test TURN relay).", "WARN");
+        }
+        sendMeteredRequest({
+            type: "subscribe",
+            channel: setup.channel,
+            requestId: setup.subscribeRequestId
+        }).catch((error) => finishSignalingSetup(error));
+        return;
+    }
+
+    if (message.type === "presence" && signalingSetup && message.channel === signalingSetup.channel) {
+        signalingSetup.presenceSeen = true;
+        tryIdentifyMain();
+        return;
+    }
+
+    if (message.type !== "direct" || !message.data) return;
+
+    if (signalingSetup &&
+        message.data.kind === "main-presence" &&
+        message.data.request_id === signalingSetup.identifyRequestId &&
+        message.data.main_device_id === signalingSetup.mainDeviceId &&
+        message.from) {
+        mainPeerId = message.from;
+        log("Main Device found on the Metered channel.");
+        finishSignalingSetup(null, {
+            mainPeerId,
+            iceServers: meteredIceServers
+        });
+        return;
+    }
+
+    if (pendingAnswer &&
+        message.from === pendingAnswer.mainPeerId &&
+        message.data.request_id === pendingAnswer.requestId) {
+        if (message.data.kind === "rejected") {
+            pendingAnswer.reject(new Error(message.data.message || "Main Device rejected the connection request."));
+            pendingAnswer = null;
+        } else if (message.data.kind === "answer") {
+            const resolve = pendingAnswer.resolve;
+            pendingAnswer = null;
+            resolve(message.data);
+        }
+        return;
+    }
+
+    log(`Received an unrelated direct signaling message${message.data.kind ? ` (${message.data.kind})` : ""}.`, "WARN");
+}
+
+function resolvePendingSignaling(map, requestId, error, value) {
+    return requestId ? resolvePending(map, requestId, error, value) : false;
+}
+
+function openMeteredSignaling(channel, mainDeviceId, publishableKey) {
+    return new Promise((resolve, reject) => {
+        const setup = {
+            channel,
+            mainDeviceId,
+            subscribeRequestId: `subscribe-${createUUID()}`,
+            identifyRequestId: `identify-${createUUID()}`,
+            subscribed: false,
+            presenceSeen: false,
+            identifySent: false,
+            settled: false,
+            resolve,
+            reject,
+            timer: setTimeout(() => finishSignalingSetup(new Error("Timed out waiting for the Main Device on Metered.")), 25000)
+        };
+        signalingSetup = setup;
+
+        const socketURL = `${METERED_WEBSOCKET_URL}?key=${encodeURIComponent(publishableKey)}`;
+        const socket = new WebSocket(socketURL);
+        signalingSocket = socket;
+        socket.onopen = () => log("Metered WebSocket opened.");
+        socket.onmessage = (event) => { void handleSignalingMessage(event); };
+        socket.onerror = () => {
+            const error = new Error("Metered WebSocket connection failed.");
+            log(error.message, "ERROR");
+            if (signalingSetup === setup) finishSignalingSetup(error);
+        };
+        socket.onclose = (event) => {
+            if (signalingSocket !== socket) return;
+            log(`Metered WebSocket closed (code ${event.code}).`, "WARN");
+            const error = new Error("Metered signaling connection closed.");
+            if (signalingSetup === setup) finishSignalingSetup(error);
+            rejectPendingSignaling(error);
+            if (pendingAnswer) {
+                pendingAnswer.reject(error);
+                pendingAnswer = null;
+            }
+        };
+    });
+}
+
+function waitForIceGathering(pc, getCandidateCounts) {
+    if (pc.iceGatheringState === "complete") return Promise.resolve({ complete: true });
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        let graceMode = "";
+        let graceTimer = null;
+        const finish = (result, error) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            clearTimeout(graceTimer);
+            pc.removeEventListener("icegatheringstatechange", check);
+            pc.removeEventListener("icecandidate", onCandidate);
+            if (error) reject(error);
+            else resolve(result);
+        };
+        const timeout = setTimeout(() => {
+            const counts = getCandidateCounts();
+            if (counts.total > 0) {
+                finish({ complete: false, ...counts });
+            } else {
+                finish(null, new Error(`No ICE candidates were gathered within ${ICE_GATHER_TIMEOUT_MS / 1000} seconds; no offer was sent.`));
+            }
+        }, ICE_GATHER_TIMEOUT_MS);
+
+        function startGracePeriod(mode, delayMs) {
+            if (graceMode === mode) return;
+            clearTimeout(graceTimer);
+            graceMode = mode;
+            graceTimer = setTimeout(() => {
+                const counts = getCandidateCounts();
+                finish({ complete: false, ...counts });
+            }, delayMs);
+        }
+
+        function check() {
+            if (pc.iceGatheringState === "complete") {
+                finish({ complete: true });
+                return;
+            }
+            const counts = getCandidateCounts();
+            if (counts.relay > 0) {
+                startGracePeriod("relay", RELAY_CANDIDATE_GRACE_MS);
+            } else if (counts.total > 0) {
+                startGracePeriod("candidate", OTHER_CANDIDATE_GRACE_MS);
+            }
+        }
+
+        function onCandidate() {
+            setTimeout(check, 0);
+        }
+
+        pc.addEventListener("icegatheringstatechange", check);
+        pc.addEventListener("icecandidate", onCandidate);
+        check();
+    });
+}
+
+function waitForDataChannelOpen(channel, timeoutMs = 20000) {
+    if (channel.readyState === "open") return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+            channel.removeEventListener("open", onOpen);
+            channel.removeEventListener("close", onClose);
+            reject(new Error("Timed out waiting for the WebRTC DataChannel to open."));
+        }, timeoutMs);
+        function onOpen() {
+            clearTimeout(timeout);
+            channel.removeEventListener("close", onClose);
+            resolve();
+        }
+        function onClose() {
+            clearTimeout(timeout);
+            channel.removeEventListener("open", onOpen);
+            reject(new Error("DataChannel closed before opening."));
+        }
+        channel.addEventListener("open", onOpen, { once: true });
+        channel.addEventListener("close", onClose, { once: true });
+    });
+}
+
+function handlePeerConnectionState() {
+    if (!peerConnection) return;
+    log(`Peer connection state: ${peerConnection.connectionState}.`);
+    if (peerConnection.connectionState === "connected") {
+        setBadge("connectionBadge", "WebRTC: Connected", "ok");
+    } else if (peerConnection.connectionState === "failed") {
+        setBadge("connectionBadge", "WebRTC: Failed", "error");
+    } else if (peerConnection.connectionState === "disconnected") {
+        setBadge("connectionBadge", "WebRTC: Disconnected", "warn");
+    }
+}
+
+function setupPeerConnection(pc) {
+    pc.onicegatheringstatechange = () => log(`ICE gathering state: ${pc.iceGatheringState}.`);
+    pc.oniceconnectionstatechange = () => log(`ICE connection state: ${pc.iceConnectionState}.`);
+    pc.onconnectionstatechange = handlePeerConnectionState;
+    pc.onsignalingstatechange = () => log(`WebRTC signaling state: ${pc.signalingState}.`);
+
+    let candidateCount = 0;
+    let relayCandidateCount = 0;
+    let gatherStartedAt = 0;
+    pc.onicecandidate = (event) => {
+        if (!event.candidate) {
+            const elapsed = gatherStartedAt ? Math.round(performance.now() - gatherStartedAt) : 0;
+            log(`ICE candidate gathering finished: ${candidateCount} candidates in ${elapsed}ms.`);
+            return;
+        }
+        candidateCount++;
+        const candidate = event.candidate;
+        const candidateType = candidate.type || "unknown";
+        if (candidateType === "relay") relayCandidateCount++;
+        const elapsed = gatherStartedAt ? Math.round(performance.now() - gatherStartedAt) : 0;
+        log(`ICE candidate #${candidateCount}: type=${candidateType}, protocol=${candidate.protocol || "unknown"} (${elapsed}ms).`);
+    };
+    pc.onicecandidateerror = (event) => {
+        const safeText = String(event.errorText || "No details")
+            .replace(/\s+/g, " ")
+            .replace(/\b(?:stun|stuns|turn|turns):[^\s]+/gi, "[ICE server]")
+            .replace(/[.]+$/, "")
+            .slice(0, 180);
+        log(`ICE candidate error: server=${sanitizeIceServerUrl(event.url)}, code=${event.errorCode || "unknown"}, ${safeText}.`, "WARN");
+    };
+
+    const channel = pc.createDataChannel("adesk-p2p", { ordered: true });
+    dataChannel = channel;
+    channel.onopen = () => {
+        log("WebRTC DataChannel opened.");
+        setBadge("connectionBadge", "WebRTC: Connected", "ok");
+        updateUI();
+    };
+    channel.onclose = () => {
+        log("WebRTC DataChannel closed.", "WARN");
+        updateUI();
+    };
+    channel.onerror = () => log("WebRTC DataChannel reported an error.", "ERROR");
+    channel.onmessage = (event) => { void handleDataChannelMessage(event.data); };
+    return {
+        channel,
+        markGatheringStarted: () => { gatherStartedAt = performance.now(); },
+        getCandidateCounts: () => ({ total: candidateCount, relay: relayCandidateCount })
+    };
+}
+
+async function connect() {
+    if (isConnecting) return;
+    disconnect(false);
+    isConnecting = true;
+    updateUI();
+    setBadge("connectionBadge", "WebRTC: Connecting", "warn");
+
+    try {
+        const publishableKey = $("meteredKey").value.trim();
+        const mainDeviceId = $("mainDeviceId").value.trim();
+        const deviceName = $("deviceName").value.trim();
+        const deviceUUID = $("deviceUUID").value.trim();
+        if (!publishableKey) throw new Error("Enter the Metered publishable key.");
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mainDeviceId)) {
+            throw new Error("Enter the Main Device UUID.");
+        }
+        if (!deviceName) throw new Error("Enter a sub-device name.");
+        if (!deviceUUID) throw new Error("Sub-device UUID is missing.");
+        if (!window.RTCPeerConnection) throw new Error("This browser does not support WebRTC.");
+
+        log(`Looking for Main Device ${mainDeviceId} via Metered.`);
+        const signaling = await openMeteredSignaling(
+            `${METERED_CHANNEL_PREFIX}${mainDeviceId}`,
+            mainDeviceId,
+            publishableKey
+        );
+
+        const pc = new RTCPeerConnection({
+            iceServers: signaling.iceServers.length
+                ? signaling.iceServers
+                : [{ urls: "stun:stun.l.google.com:19302" }]
+        });
+        peerConnection = pc;
+        const channelInfo = setupPeerConnection(pc);
+        log("Creating WebRTC offer.");
+        const offer = await pc.createOffer();
+        channelInfo.markGatheringStarted();
+        await pc.setLocalDescription(offer);
+        const gathering = await waitForIceGathering(pc, channelInfo.getCandidateCounts);
+        if (!gathering.complete) {
+            log(
+                `ICE gathering is still in progress; sending partial SDP with ${gathering.total} candidates (${gathering.relay} relay). Later candidates will not be signaled in this test.`,
+                "WARN"
+            );
+        }
+
+        const requestId = createUUID();
+        const answerPromise = new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                if (pendingAnswer?.requestId === requestId) pendingAnswer = null;
+                reject(new Error("Timed out waiting for Main Device approval and answer."));
+            }, 35000);
+            pendingAnswer = {
+                requestId,
+                mainPeerId: signaling.mainPeerId,
+                resolve: (answer) => {
+                    clearTimeout(timer);
+                    resolve(answer);
+                },
+                reject: (error) => {
+                    clearTimeout(timer);
+                    reject(error);
+                }
+            };
+        });
+
+        log("Sending connection request; approve it on the Main Device if prompted.");
+        const sendPromise = sendMeteredRequest({
+            type: "send",
+            to: signaling.mainPeerId,
+            data: {
+                kind: "offer",
+                request_id: requestId,
+                device_name: deviceName,
+                device_uuid: deviceUUID,
+                sdp_offer: pc.localDescription.sdp
+            },
+            requestId: `offer-${requestId}`
+        });
+        const [, answer] = await Promise.all([sendPromise, answerPromise]);
+        if (!answer.sdp_answer || !answer.session_token) {
+            throw new Error("Main Device returned an incomplete WebRTC answer.");
+        }
+
+        sessionToken = answer.session_token;
+        twoFARequired = answer.two_fa_required !== false;
+        sessionAuthorized = !twoFARequired;
+        log(`Main Device approved the offer. 2FA required: ${twoFARequired ? "yes" : "no"}.`);
+        await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp_answer });
+        log("Main Device SDP answer applied.");
+        closeMeteredSignaling();
+
+        await waitForDataChannelOpen(channelInfo.channel);
+        setBadge("connectionBadge", "WebRTC: Connected", "ok");
+        log("Connection established; session token received (value hidden).");
+        if (twoFARequired) log("Verify the Main Device's current 2FA code before sending API requests.", "WARN");
+        else log("Main Device does not require 2FA; API requests are enabled.");
+    } catch (error) {
+        log(formatError(error), "ERROR");
+        disconnect(false);
+        setBadge("connectionBadge", "WebRTC: Failed", "error");
+    } finally {
+        isConnecting = false;
+        updateUI();
+    }
+}
+
+function closeMeteredSignaling() {
+    const socket = signalingSocket;
+    signalingSocket = null;
+    if (socket) {
+        socket.onclose = null;
+        socket.onerror = null;
+        socket.onmessage = null;
+        try { socket.close(); } catch { /* socket may already be closed */ }
+    }
+    rejectPendingSignaling(new Error("Metered signaling closed."));
+}
+
+function disconnect(logMessage = true) {
+    if (signalingSetup) finishSignalingSetup(new Error("Connection cancelled."));
+    if (pendingAnswer) {
+        pendingAnswer.reject(new Error("Connection cancelled."));
+        pendingAnswer = null;
+    }
+    closeMeteredSignaling();
+    for (const [requestId] of pendingDataChannelRequests) {
+        resolvePending(pendingDataChannelRequests, requestId, new Error("Connection closed."));
+    }
+
+    const channel = dataChannel;
+    const pc = peerConnection;
+    dataChannel = null;
+    peerConnection = null;
+    sessionToken = null;
+    mainPeerId = null;
+    meteredIceServers = [];
+    twoFARequired = false;
+    sessionAuthorized = false;
+    if (channel && channel.readyState !== "closed") channel.close();
+    if (pc && pc.signalingState !== "closed") pc.close();
+    if (logMessage) log("Disconnected and cleaned up the WebRTC session.");
+    setBadge("connectionBadge", "WebRTC: Idle");
+    updateUI();
+}
+
+async function decodeDataChannelMessage(data) {
+    if (typeof data === "string") return data;
+    if (data instanceof Blob) return data.text();
+    if (data instanceof ArrayBuffer) return new TextDecoder().decode(data);
+    if (ArrayBuffer.isView(data)) return new TextDecoder().decode(data);
+    throw new Error("Unsupported DataChannel message format.");
+}
+
+async function handleDataChannelMessage(data) {
+    let packet;
+    try {
+        packet = JSON.parse(await decodeDataChannelMessage(data));
+    } catch (error) {
+        log(`Could not parse DataChannel response: ${formatError(error)}`, "ERROR");
+        return;
+    }
+    log(`DataChannel response received: ${packet.action || "unknown action"}${packet.status ? `, status ${packet.status}` : ""}.`);
+    if (packet.request_id) {
+        resolvePending(pendingDataChannelRequests, packet.request_id, null, packet);
+    }
+}
+
+function sendDataChannelPacket(packet, timeoutMs = 25000) {
+    if (!dataChannel || dataChannel.readyState !== "open") {
+        return Promise.reject(new Error("WebRTC DataChannel is not open."));
+    }
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            pendingDataChannelRequests.delete(packet.request_id);
+            reject(new Error(`Timed out waiting for ${packet.action} response.`));
+        }, timeoutMs);
+        pendingDataChannelRequests.set(packet.request_id, { resolve, reject, timer });
+        try {
+            dataChannel.send(JSON.stringify(packet));
+            log(`DataChannel request sent: ${packet.action}.`);
+        } catch (error) {
+            clearTimeout(timer);
+            pendingDataChannelRequests.delete(packet.request_id);
+            reject(error);
+        }
+    });
+}
+
+async function sendPing() {
+    $("pingBtn").disabled = true;
+    const startedAt = performance.now();
+    try {
+        const response = await sendDataChannelPacket({
+            action: "PING",
+            request_id: createUUID(),
+            session_token: sessionToken,
+            timestamp: Date.now()
+        });
+        if (response.action !== "PONG" || response.status !== 200) {
+            throw new Error(response.error || `Unexpected PING response (${response.action || "unknown"}).`);
+        }
+        log(`PING/PONG succeeded in ${Math.round(performance.now() - startedAt)}ms.`);
+    } catch (error) {
+        log(`PING failed: ${formatError(error)}`, "ERROR");
+    } finally {
+        updateUI();
+    }
+}
+
+async function verifyOTP() {
+    const code = $("otpCode").value.trim();
+    if (!/^\d{6}$/.test(code)) {
+        log("Enter the 6-digit 2FA code shown on the Main Device.", "WARN");
+        return;
+    }
+    $("verifyOtpBtn").disabled = true;
+    try {
+        const response = await sendDataChannelPacket({
+            action: "VERIFY_OTP",
+            request_id: createUUID(),
+            session_token: sessionToken,
+            body: { code }
+        });
+        if (response.action !== "OTP_RESPONSE" || response.status !== 200) {
+            throw new Error(response.error || `2FA verification failed (status ${response.status || "unknown"}).`);
+        }
+        sessionAuthorized = true;
+        $("otpCode").value = "";
+        log("2FA verification succeeded; API requests are enabled.");
+    } catch (error) {
+        log(`2FA verification failed: ${formatError(error)}`, "ERROR");
+    } finally {
+        updateUI();
+    }
+}
+
+function parseJsonField(id, label, fallback) {
+    const value = $(id).value.trim();
+    if (!value) return fallback;
+    try {
+        return JSON.parse(value);
+    } catch {
+        throw new Error(`${label} must contain valid JSON.`);
+    }
+}
+
+async function sendApiRequest() {
+    const method = $("apiMethod").value;
+    const path = $("apiPath").value.trim();
+    $("apiBtn").disabled = true;
+    $("apiStatus").textContent = "Sending request...";
+    $("apiResult").textContent = "(Waiting for the Main Device response)";
+
+    try {
+        if (!path.startsWith("/") || path.startsWith("//")) {
+            throw new Error("API path must be a local path beginning with one '/'.");
+        }
+        const headers = parseJsonField("apiHeaders", "Headers", {});
+        if (!headers || Array.isArray(headers) || typeof headers !== "object") {
+            throw new Error("Headers must be a JSON object.");
+        }
+        for (const [name, value] of Object.entries(headers)) {
+            if (typeof value !== "string") {
+                throw new Error(`Header "${name}" must have a string value.`);
+            }
+        }
+
+        const rawBody = $("apiBody").value.trim();
+        const body = rawBody ? parseJsonField("apiBody", "Body", undefined) : undefined;
+        const packet = {
+            action: "API_REQUEST",
+            request_id: createUUID(),
+            session_token: sessionToken,
+            method,
+            path,
+            headers
+        };
+        if (body !== undefined) packet.body = body;
+
+        log(`Calling ${method} ${path} through the Main Device.`);
+        const response = await sendDataChannelPacket(packet);
+        if (response.action !== "API_RESPONSE") {
+            throw new Error(`Unexpected API response action: ${response.action || "unknown"}.`);
+        }
+        const status = Number(response.status) || 0;
+        $("apiStatus").textContent = `HTTP ${status}${response.error ? ` — ${response.error}` : ""}`;
+        $("apiResult").textContent = response.body === undefined
+            ? "(Empty response body)"
+            : JSON.stringify(response.body, null, 2);
+        log(`API response received for ${method} ${path}: HTTP ${status}.`);
+        if (response.error) log(`API error: ${response.error}`, "WARN");
+    } catch (error) {
+        $("apiStatus").textContent = "Request failed";
+        $("apiResult").textContent = formatError(error);
+        log(`API request failed: ${formatError(error)}`, "ERROR");
+    } finally {
+        updateUI();
+    }
+}
+
+$("deviceUUID").value = createUUID();
+$("connectBtn").addEventListener("click", connect);
+$("disconnectBtn").addEventListener("click", () => disconnect());
+$("pingBtn").addEventListener("click", sendPing);
+$("verifyOtpBtn").addEventListener("click", verifyOTP);
+$("apiBtn").addEventListener("click", sendApiRequest);
+$("clearLogsBtn").addEventListener("click", () => { $("logs").textContent = ""; });
+window.addEventListener("beforeunload", () => disconnect(false));
+updateUI();
+log("Test page ready. Enter the Metered key and Main Device ID to begin.");
+</script>
+</body>
+</html>
